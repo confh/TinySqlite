@@ -1,12 +1,3 @@
-# Sqlite
-
-A Tiny project.
-
-## Commands
-
-```bash
-tiny run
-tiny build
-tiny pack
-tiny dist
-```
+# TinySqlite
+---
+A library for using Sqlite in Tiny
