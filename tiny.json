@@ -1,0 +1,30 @@
+{
+  "name": "Sqlite",
+  "version": "0.1.0",
+  "entry": "src/sqlite.tiny",
+  "outDir": "dist",
+  "target": "windows-amd64",
+  "scripts": {
+    "build": "tiny build",
+    "dist": "tiny dist",
+    "pack": "tiny pack",
+    "start": "tiny run"
+  },
+  "dependencies": {},
+  "ignore": [
+    "*.odin",
+    "*.c",
+    "*.h",
+    "examples/**"
+  ],
+  "plugins": [
+    {
+      "name": "tiny_sqlite.dll",
+      "path": "plugins/tiny_sqlite.dll"
+    }
+  ],
+  "compilerOptions": {
+    "stackTraces": true,
+    "strict": false
+  }
+}

@@ -1,0 +1,125 @@
+import std "io"
+import "../src/sqlite.tiny" as sqlite
+
+io.println("Tiny SQLite showcase starting...")
+
+const info = sqlite.version()
+io.println("Plugin info:")
+io.println(info)
+
+const db = sqlite.open("showcase.db")
+
+// WAL is useful for real local apps because reads and writes behave better together.
+db.enableWal()
+
+// Clean demo table.
+db.exec("DROP TABLE IF EXISTS tasks")
+
+db.exec("
+    CREATE TABLE tasks(
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        priority INTEGER NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0
+    )
+")
+
+// Insert multiple rows safely inside a transaction.
+// If anything fails, the whole transaction rolls back.
+db.transaction(fn(tx: sqlite.Database) {
+    tx.exec(
+        "INSERT INTO tasks(title, priority, done) VALUES(?, ?, ?)",
+        [
+            sqlite.text("Build Tiny SQLite wrapper"),
+            sqlite.int(10),
+            sqlite.boolean(true)
+        ]
+    )
+
+    tx.exec(
+        "INSERT INTO tasks(title, priority, done) VALUES(?, ?, ?)",
+        [
+            sqlite.text("Add prepared statements"),
+            sqlite.int(9),
+            sqlite.boolean(true)
+        ]
+    )
+
+    tx.exec(
+        "INSERT INTO tasks(title, priority, done) VALUES(?, ?, ?)",
+        [
+            sqlite.text("Write docs and examples"),
+            sqlite.int(8),
+            sqlite.boolean(false)
+        ]
+    )
+})
+
+// This looks like evil input, but it is safe because it is passed as a parameter.
+// It will be stored as text, not executed as SQL.
+const scaryTitle = "hello'); DROP TABLE tasks; --"
+
+db.exec(
+    "INSERT INTO tasks(title, priority, done) VALUES(?, ?, ?)",
+    [
+        sqlite.text(scaryTitle),
+        sqlite.int(1),
+        sqlite.boolean(false)
+    ]
+)
+
+io.println("")
+io.println("All tasks:")
+const allTasks = db.query("
+    SELECT id, title, priority, done
+    FROM tasks
+    ORDER BY priority DESC
+")
+io.println(allTasks)
+
+io.println("")
+io.println("High priority unfinished tasks:")
+const highPriority = db.query(
+    "SELECT id, title, priority
+     FROM tasks
+     WHERE priority >= ? AND done = ?
+     ORDER BY priority DESC",
+    [
+        sqlite.int(5),
+        sqlite.boolean(false)
+    ]
+)
+io.println(highPriority)
+
+io.println("")
+io.println("One task by exact title:")
+const oneTask = db.queryOne(
+    "SELECT id, title, priority, done
+     FROM tasks
+     WHERE title = ?",
+    [
+        sqlite.text(scaryTitle)
+    ]
+)
+io.println(oneTask)
+
+io.println("")
+io.println("Updating one task:")
+const updateResult = db.exec(
+    "UPDATE tasks SET done = ? WHERE title = ?",
+    [
+        sqlite.boolean(true),
+        sqlite.text("Write docs and examples")
+    ]
+)
+io.println(updateResult)
+
+io.println("")
+io.println("Final task count:")
+const countRow = db.queryOne("SELECT COUNT(*) as count FROM tasks")
+io.println(countRow)
+
+db.close()
+
+io.println("")
+io.println("Done. SQLite worked with prepared params, transactions, WAL, and typed values.")

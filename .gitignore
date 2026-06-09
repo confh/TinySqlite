@@ -1,0 +1,8 @@
+dist/
+*.tbc
+.tinycache/
+*.dll
+*.obj
+*.lib
+*.exp
+*.db

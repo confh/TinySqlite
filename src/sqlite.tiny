@@ -1,0 +1,328 @@
+import std "error"
+import plugin "../plugins/tiny_sqlite" as sqlitePlugin
+
+// Information about the native SQLite plugin.
+// Returned by sqlite.version().
+export interface SQLiteVersion {
+    name: string
+    version: string
+    preparedStatements: bool
+}
+
+// Result returned by exec() when running INSERT, UPDATE, DELETE, CREATE TABLE, etc.
+export interface ExecResult {
+    success: bool
+    changes: number
+    lastInsertId: number
+}
+
+// Result returned by queryResult().
+// Most users should use query(), which returns only rows.
+export interface QueryResult {
+    rows: array
+}
+
+// Internal result returned by the native plugin when opening a database.
+// Users should not create this manually.
+export interface OpenResult {
+    db: number
+}
+
+// Creates a SQLite TEXT parameter.
+// Use this for strings instead of building SQL manually.
+export fn text(value: string) {
+    return {
+        kind: "text",
+        s: value
+    }
+}
+
+// Alias for text().
+export fn string(value: string) {
+    return text(value)
+}
+
+// Creates a SQLite INTEGER parameter.
+// Use this for whole numbers.
+export fn int(value: number) {
+    return {
+        kind: "int",
+        i: value
+    }
+}
+
+// Alias for int().
+export fn integer(value: number) {
+    return int(value)
+}
+
+// Creates a SQLite REAL/FLOAT parameter.
+// Use this for decimal numbers.
+export fn float(value: number) {
+    return {
+        kind: "float",
+        f: value
+    }
+}
+
+// Alias for float().
+export fn number(value: number) {
+    return float(value)
+}
+
+// Creates a SQLite boolean parameter.
+// SQLite stores booleans as 1 or 0.
+export fn boolean(value: bool) {
+    return {
+        kind: "bool",
+        b: value
+    }
+}
+
+// Creates a SQLite NULL parameter.
+export fn nullValue() {
+    return {
+        kind: "null"
+    }
+}
+
+// Represents one open SQLite database connection.
+// Create it with sqlite.open(path), not by calling Database directly.
+export class Database {
+    field id = 0
+    field closed = false
+
+    // Initializes a Database wrapper around a native database handle.
+    fn init(id: number) {
+        this.id = id
+        this.closed = false
+    }
+
+    // Returns the internal native database handle.
+    // Mostly useful for debugging or low-level wrappers.
+    fn handle(): number {
+        return this.id
+    }
+
+    // Returns true if this database connection has already been closed.
+    fn isClosed(): bool {
+        return this.closed
+    }
+
+    // Throws if the database was already closed.
+    // Internal safety helper used by most methods.
+    fn assertOpen() {
+        if this.closed {
+            throw error.new("SQLiteError", "database is already closed")
+        }
+    }
+
+    // Runs a SQL statement that does not need to return rows.
+    // Use this for CREATE TABLE, INSERT, UPDATE, DELETE, PRAGMA, etc.
+    //
+    // Params must be created with sqlite.text(), sqlite.int(), sqlite.float(),
+    // sqlite.boolean(), or sqlite.nullValue().
+    //
+    // Example:
+    // ```tiny
+    // db.exec("INSERT INTO users(name, age) VALUES(?, ?)", [
+    //     sqlite.text("confis"),
+    //     sqlite.int(18)
+    // ])
+    // ```
+    fn exec(sql: string, params = []): ExecResult {
+        this.assertOpen()
+
+        if sql == "" {
+            throw error.new("ValidationError", "sql is required")
+        }
+
+        return sqlitePlugin.exec({
+            db: this.id,
+            sql: sql,
+            params: params
+        })
+    }
+
+    // Runs a SQL query and returns only the rows array.
+    //
+    // Example:
+    // ```tiny
+    // const rows = db.query("SELECT * FROM users WHERE age >= ?", [
+    //     sqlite.int(18)
+    // ])
+    // ```
+    fn query(sql: string, params = []): array {
+        this.assertOpen()
+
+        if sql == "" {
+            throw error.new("ValidationError", "sql is required")
+        }
+
+        const result: QueryResult = sqlitePlugin.query({
+            db: this.id,
+            sql: sql,
+            params: params
+        })
+
+        return result.rows
+    }
+
+    // Runs a SQL query and returns the full query result object.
+    // Use query() instead unless you want the wrapped result shape.
+    fn queryResult(sql: string, params = []): QueryResult {
+        this.assertOpen()
+
+        if sql == "" {
+            throw error.new("ValidationError", "sql is required")
+        }
+
+        return sqlitePlugin.query({
+            db: this.id,
+            sql: sql,
+            params: params
+        })
+    }
+
+    // Runs a query and returns the first row.
+    // Returns null if the query returned no rows.
+    fn queryOne(sql: string, params = []) {
+        const rows = this.query(sql, params)
+
+        if rows.length() == 0 {
+            return null
+        }
+
+        return rows.get(0)
+    }
+
+    // Sets how long SQLite waits when the database is locked.
+    // The plugin already sets 5000ms by default when opening a database.
+    fn busyTimeout(ms: number) {
+        this.assertOpen()
+
+        return sqlitePlugin.busyTimeout({
+            db: this.id,
+            ms: ms
+        })
+    }
+
+    // Enables WAL mode for this database.
+    // WAL usually improves read/write behavior for local apps.
+    fn enableWal() {
+        this.assertOpen()
+
+        return sqlitePlugin.enableWal({
+            db: this.id
+        })
+    }
+
+    // Starts a transaction.
+    // Usually use transaction() instead of calling begin() manually.
+    fn begin() {
+        return this.exec("BEGIN")
+    }
+
+    // Commits the current transaction.
+    // Usually use transaction() instead of calling commit() manually.
+    fn commit() {
+        return this.exec("COMMIT")
+    }
+
+    // Rolls back the current transaction.
+    // Usually use transaction() instead of calling rollback() manually.
+    fn rollback() {
+        return this.exec("ROLLBACK")
+    }
+
+    // Runs work inside a transaction.
+    // If work succeeds, the transaction commits.
+    // If work throws, the transaction rolls back and rethrows the error.
+    //
+    // Example:
+    // ```tiny
+    // db.transaction(fn(tx) {
+    //     tx.exec("INSERT INTO users(name) VALUES(?)", [sqlite.text("A")])
+    //     tx.exec("INSERT INTO users(name) VALUES(?)", [sqlite.text("B")])
+    // })
+    // ```
+    fn transaction(work: function) {
+        this.assertOpen()
+
+        this.begin()
+
+        try {
+            const result = work(this)
+            this.commit()
+            return result
+        } catch err {
+            this.rollback()
+            throw err
+        }
+    }
+
+    // Closes the database connection.
+    // Calling close() more than once is safe.
+    fn close() {
+        if this.closed {
+            return {
+                success: true
+            }
+        }
+
+        const result = sqlitePlugin.close({
+            db: this.id
+        })
+
+        this.closed = true
+        return result
+    }
+}
+
+// Opens a SQLite database file and returns a Database object.
+//
+// The native plugin enables:
+// - busy timeout: 5000ms
+// - foreign keys: ON
+//
+// Example:
+// ```tiny
+// const db = sqlite.open("app.db")
+// ```
+export fn open(path: string): Database {
+    if path == "" {
+        throw error.new("ValidationError", "database path is required")
+    }
+
+    const result: OpenResult = sqlitePlugin.open({
+        path: path
+    })
+
+    return Database(result.db)
+}
+
+// Returns native plugin information.
+export fn version(): SQLiteVersion {
+    return sqlitePlugin.version({})
+}
+
+// Closes all open database handles owned by the plugin.
+// Useful for cleanup in tests or tools.
+export fn closeAll() {
+    return sqlitePlugin.closeAll({})
+}
+
+// Convenience function for db.exec(sql, params).
+export fn exec(db: Database, sql: string, params = []): ExecResult {
+    return db.exec(sql, params)
+}
+
+// Convenience function for db.query(sql, params).
+export fn query(db: Database, sql: string, params = []): array {
+    return db.query(sql, params)
+}
+
+// Convenience function for db.queryOne(sql, params).
+export fn queryOne(db: Database, sql: string, params = []) {
+    return db.queryOne(sql, params)
+}
