@@ -22,6 +22,10 @@
       "name": "tiny_sqlite.dll",
       "path": "plugins/tiny_sqlite.dll"
     }
+    {
+      "name": "tiny_sqlite.so",
+      "path": "plugins/tiny_sqlite.so"
+    }
   ],
   "compilerOptions": {
     "stackTraces": true,
